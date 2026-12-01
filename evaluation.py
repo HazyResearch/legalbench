@@ -1,6 +1,7 @@
 """Functions for evaluating model outputs."""
 
 
+from collections import Counter
 from typing import List
 import string
 
@@ -223,6 +224,8 @@ def evaluate(task: str, generations: List[str], answers: List[str]):
         return evaluate_citation_open(generations, answers)
     elif task == "definition_extraction":
         return evaluate_definition_extraction(generations, answers)
+    elif task == "ssla_company_defendants":
+        return evaluate_ssla_company_defendants(generations, answers)
     elif task.startswith("ssla"):
         return evaluate_ssla(generations, answers)
     elif task in MANUAL_EVAL_TASKS:
@@ -343,6 +346,52 @@ def evaluate_citation_open(generations: List[str], answers: List[str]):
         if a in g:
             correct += 1
     return correct / total
+
+
+# A comma before a standalone legal form belongs to the company name.
+_COMPANY_LEGAL_FORMS = {
+    "ag", "bv", "co", "company", "corp", "corporation", "gmbh", "inc",
+    "incorporated", "limited", "llc", "llp", "lp", "ltd", "na", "nv",
+    "plc", "sa", "sa de cv", "sab de cv",
+}
+_COMPANY_ALIAS = re.compile(r"\s*\(?\s*\b(?:f/k/a|a/k/a|d/b/a|formerly known as)\b")
+
+
+def _company_names(value):
+    """Keep suffixes and former-name annotations together within each entity."""
+    if value is None or isinstance(value, float) and value != value:
+        return []
+    names = []
+    for group in re.split(r"[;\n]", str(value)):
+        parts = []
+        for fragment in group.split(","):
+            name = " ".join(fragment.casefold().replace(".", "").split())
+            if not name:
+                continue
+            # An attached suffix can introduce an alias, e.g. "Inc. f/k/a X".
+            # The alias is part of this entity and never an extra gold answer.
+            before_alias = _COMPANY_ALIAS.split(name, maxsplit=1)[0].rstrip(")")
+            if parts and (not before_alias or before_alias in _COMPANY_LEGAL_FORMS):
+                parts[-1] += " " + name
+            else:
+                parts.append(name)
+        names.extend(parts)
+    return names
+
+
+def evaluate_ssla_company_defendants(generations: List[str], answers: List[str]):
+    """Micro-F1 over complete company names; duplicates consume one match each."""
+    if len(generations) != len(answers):
+        raise ValueError("Expected one generation per reference")
+    matched = 0
+    total_names = 0
+    for generation, answer in zip(generations, answers):
+        predicted = Counter(_company_names(generation))
+        expected = Counter(_company_names(answer))
+        matched += sum((predicted & expected).values())
+        total_names += sum(predicted.values()) + sum(expected.values())
+    # No predicted or expected entities anywhere is exact agreement.
+    return 2 * matched / total_names if total_names else 1.0
 
 
 def evaluate_ssla(generations: List[str], answers: List[str]):
