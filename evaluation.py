@@ -1,6 +1,7 @@
 """Functions for evaluating model outputs."""
 
 
+from decimal import Decimal
 from typing import List
 import string
 
@@ -275,16 +276,14 @@ def evaluate_sara_numeric_acc(generations: List[str], answers: List[str]):
 
     corrects = []
     for i in range(len(generations)):
-        sentence = str(generations[i])
-        sentence = sentence.replace(",", "").replace(".", "")
-        prediction = re.search(r"\d+", sentence)
-        if prediction is None:
-            prediction = 0
-        else:
-            prediction = int(prediction.group())
-        answer = int(answers[i].replace("$", ""))
-        correct = int(abs(prediction / (answer + 1e-1) - 1.0) < 0.1)
-        corrects.append(correct)
+        sentence = str(generations[i]).replace(",", "").replace("−", "-")
+        amount = re.search(r"(?:([+-])\s*)?(?:\$\s*)?(\d+(?:\.\d+)?|\.\d+)", sentence)
+        if amount is None:
+            corrects.append(False)
+            continue
+        prediction = Decimal((amount[1] or "") + amount[2])
+        answer = Decimal(answers[i].replace("$", "").replace(",", "").replace("−", "-"))
+        corrects.append(abs(prediction - answer) <= abs(answer) * Decimal("0.1"))
     return np.mean(corrects)
 
 
